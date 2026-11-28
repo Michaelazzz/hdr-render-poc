@@ -18,3 +18,8 @@ export interface Scene {
 export interface FrameSink {
   onFrame(index: number, pixels: Float32Array): void | Promise<void>
 }
+
+export interface FrameState {
+  background: LinearRec2020
+  shapes: ShapeState[] // in draw order: later shapes are drawn on top
+}
