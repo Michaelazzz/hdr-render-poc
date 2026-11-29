@@ -55,6 +55,16 @@ preview, a PQ video or an HLG video without re-rendering.
 
 ## Scene and animation
 
+### Debug preview
+
+A Canvas2D view (`src/components/DebugPreview.vue`) plays the scene from the same
+`sceneAt` output, with play/pause and frame scrubbing. Canvas2D's `setTransform` takes
+the same six matrix values, so it checks motion and matrices without any GPU code.
+Colours are a crude SDR estimate and Canvas2D blends in gamma space, so it is for
+motion only, not colour accuracy.
+
+![Debug preview](docs/debug-preview.gif)
+
 ### Transforms (`engine/math/mat3.ts`)
 
 - 3×3 matrices using homogeneous coordinates, so translation composes with rotation, scale and skew by plain matrix multiplication.
