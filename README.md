@@ -14,7 +14,10 @@ shown during rendering.
 **Requirements**
 
 - Node.js 20.19+ or 22.12+
-- Chrome with WebGPU enabled (check `chrome://gpu`). No flags are needed yet; any that become necessary will be listed here.
+- Chrome with WebGPU available. Check that https://webgpureport.org lists an adapter (`chrome://gpu` alone isn't enough: it can say "Hardware accelerated" while pages still get no adapter).
+- **Linux:** Chrome doesn't expose WebGPU to pages by default on all Linux setups. Enable `chrome://flags/#enable-unsafe-webgpu` and relaunch.
+
+**Tested on:** Ubuntu 24.04 (X11), Chrome 158, Intel Arc Graphics (Meteor Lake), Mesa 25.2, SDR display.
 
 ```bash
 npm install
@@ -163,6 +166,9 @@ _To be expanded during implementation._ Initial list:
 - Codec support (AV1 / VP9 Profile 2 / HEVC Main10) varies by platform. Check with `VideoEncoder.isConfigSupported`.
 - WebCodecs can't attach HDR mastering metadata (MDCV/CLL). It would have to be injected at the mux step.
 - Memory: 300 frames × 1280×720 × RGBA f32 ≈ 4.4 GB, or ≈ 2.2 GB as f16. Frames therefore need to be streamed to a consumer, not all held in memory.
+- WebGPU availability on Linux: `chrome://gpu` reported WebGPU as hardware accelerated, but `requestAdapter()` returned `null` until `#enable-unsafe-webgpu` was enabled. Code should handle a missing adapter with a clear message (as `initGpu` does).
+- HDR display depends on the machine: on the test machine (8-bit SDR panel) webgpureport.org reports no HDR canvas and no `rgba16float` canvas support, so the on-screen preview can only be an SDR estimate. The rendered float frames are still full HDR.
+- Mapped buffers: if code throws between `mapAsync` and `unmap`, the buffer stays mapped and every later frame fails with "already mapped". Readback always unmaps in a `finally` block.
 
 ## Optimisation plan
 
