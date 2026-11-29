@@ -4,7 +4,7 @@ import { useRenderer } from '@/composables/useRenderer'
 import DebugPreview from '@/components/DebugPreview.vue'
 
 const canvas = ref<HTMLCanvasElement | null>(null)
-const { status, framesDone, start } = useRenderer(canvas)
+const { status, framesDone, totalFrames, lastRunMs, start, cancel } = useRenderer()
 </script>
 
 <template>
@@ -13,6 +13,10 @@ const { status, framesDone, start } = useRenderer(canvas)
     <DebugPreview />
     <canvas ref="canvas" width="1280" height="720" />
     <button :disabled="status === 'rendering'" @click="start">Render</button>
-    <p>{{ status }} — {{ framesDone }} / 300 frames</p>
+    <button :disabled="status !== 'rendering'" @click="cancel">Cancel</button>
+    <p>
+      {{ status }} — {{ framesDone }} / {{ totalFrames }} frames
+      <span v-if="lastRunMs !== null">({{ (lastRunMs / 1000).toFixed(2) }} s)</span>
+    </p>
   </main>
 </template>

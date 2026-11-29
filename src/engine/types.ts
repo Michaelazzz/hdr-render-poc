@@ -14,9 +14,10 @@ export interface Scene {
   background: LinearRec2020
 }
 
-/** Receives each finished frame: RGBA float, linear Rec.2020. */
+/** Receives each finished frame: RGBA f16, linear Rec.2020, row-major, top row first. */
 export interface FrameSink {
-  onFrame(index: number, pixels: Float32Array): void | Promise<void>
+  onFrame(index: number, pixels: Float16Array): void | Promise<void>
+  onDone?(): void | Promise<void>
 }
 
 export interface FrameState {
