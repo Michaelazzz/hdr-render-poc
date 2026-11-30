@@ -43,3 +43,15 @@ export function collectingSink(): FrameSink & { frames: Float16Array[] } {
     },
   }
 }
+
+/** Send every frame to several sinks, in order. */
+export function teeSink(...sinks: FrameSink[]): FrameSink {
+  return {
+    async onFrame(i, pixels) {
+      for (const s of sinks) await s.onFrame(i, pixels)
+    },
+    async onDone() {
+      for (const s of sinks) await s.onDone?.()
+    },
+  }
+}

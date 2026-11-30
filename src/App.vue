@@ -4,7 +4,21 @@ import { useRenderer } from '@/composables/useRenderer'
 import DebugPreview from '@/components/DebugPreview.vue'
 
 const canvas = ref<HTMLCanvasElement | null>(null)
-const { status, framesDone, totalFrames, lastRunMs, start, cancel, verify } = useRenderer(canvas)
+const {
+  status,
+  framesDone,
+  totalFrames,
+  lastRunMs,
+  frames,
+  keepFrames,
+  encodeVideo,
+  encoded,
+  start,
+  cancel,
+  verify,
+  verifyYuvConversion,
+  downloadVideo,
+} = useRenderer(canvas)
 </script>
 
 <template>
@@ -12,8 +26,22 @@ const { status, framesDone, totalFrames, lastRunMs, start, cancel, verify } = us
     <h2>Render preview (WebGPU, SDR estimate)</h2>
     <canvas ref="canvas" width="1280" height="720" class="preview" />
     <button :disabled="status === 'rendering'" @click="start">Render</button>
-    <button :disabled="status === 'rendering'" @click="verify">Verify preview</button>
     <button :disabled="status !== 'rendering'" @click="cancel">Cancel</button>
+    <button :disabled="status === 'rendering'" @click="verify">Verify preview</button>
+    <button :disabled="status === 'rendering'" @click="verifyYuvConversion">
+      Verify YUV conversion
+    </button>
+    <label
+      ><input type="checkbox" v-model="keepFrames" :disabled="status === 'rendering'" /> Keep float
+      frames (~2.2 GB)</label
+    >
+    <label
+      ><input type="checkbox" v-model="encodeVideo" :disabled="status === 'rendering'" /> Encode HDR
+      video (VP9 Profile 2)</label
+    >
+    <button :disabled="!encoded || status === 'rendering'" @click="downloadVideo">
+      Download HDR video (.webm)
+    </button>
     <p>
       {{ status }} — {{ framesDone }} / {{ totalFrames }} frames
       <span v-if="lastRunMs !== null">({{ (lastRunMs / 1000).toFixed(2) }} s)</span>
