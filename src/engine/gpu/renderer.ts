@@ -1,6 +1,8 @@
-import type { LinearRec2020, FrameState } from '@/engine/types'
+import type { LinearRec2020, FrameState, ShapeState } from '@/engine/types'
 import * as m3 from '@/engine/math/mat3'
 import shapesWgsl from './shaders/shapes.wgsl?raw'
+import textWgsl from './shaders/text.wgsl?raw'
+import type { TextImage } from '../text/rasteriseText'
 
 export const TARGET_FORMAT: GPUTextureFormat = 'rgba16float'
 const BYTES_PER_PIXEL = 8 // 4 channels × 2 bytes (f16)
@@ -85,8 +87,9 @@ export function createRenderer(
   device: GPUDevice,
   width: number,
   height: number,
-  maxShapes = 16,
+  options: { maxShapes?: number; textImage?: TextImage } = {},
 ): Renderer {
+  const { maxShapes = 16, textImage } = options
   const target = createTarget(device, width, height)
   const readback = createReadbackBuffer(device, width, height)
   const bytesPerRow = alignedBytesPerRow(width)
@@ -125,11 +128,70 @@ export function createRenderer(
     entries: [{ binding: 0, resource: { buffer: shapeBuffer } }],
   })
 
+  let text: { pipeline: GPURenderPipeline; bindGroup: GPUBindGroup; buffer: GPUBuffer } | null =
+    null
+  if (textImage) {
+    const glyphTexture = device.createTexture({
+      label: 'text-glyphs',
+      size: [textImage.width, textImage.height],
+      format: 'rgba8unorm',
+      usage:
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_DST |
+        GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    device.queue.copyExternalImageToTexture(
+      { source: textImage.canvas },
+      { texture: glyphTexture },
+      [textImage.width, textImage.height],
+    )
+
+    const buffer = device.createBuffer({
+      label: 'texts',
+      size: maxShapes * FLOATS_PER_SHAPE * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    })
+
+    const module = device.createShaderModule({ label: 'text', code: textWgsl })
+    const pipeline = device.createRenderPipeline({
+      label: 'text',
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs' },
+      fragment: {
+        module,
+        entryPoint: 'fs',
+        targets: [
+          { format: TARGET_FORMAT, blend: { color: premultipliedOver, alpha: premultipliedOver } },
+        ],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    })
+
+    const bindGroup = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer } },
+        { binding: 1, resource: glyphTexture.createView() },
+        {
+          binding: 2,
+          resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
+        },
+      ],
+    })
+
+    text = { pipeline, bindGroup, buffer }
+  }
+
   const renderer: Renderer = { target, renderFrame }
 
   async function renderFrame(frame: FrameState): Promise<Float16Array> {
     if (frame.shapes.length > maxShapes) throw new Error('Too many shapes for shape buffer')
     device.queue.writeBuffer(shapeBuffer, 0, packShapes(frame, P))
+
+    if (text && frame.texts.length) {
+      if (frame.texts.length > maxShapes) throw new Error('Too many texts for text buffer')
+      device.queue.writeBuffer(text.buffer, 0, packStates(frame.texts, P))
+    }
 
     const [r, g, b] = frame.background
     const encoder = device.createCommandEncoder({ label: 'frame' })
@@ -146,6 +208,13 @@ export function createRenderer(
     pass.setPipeline(pipeline)
     pass.setBindGroup(0, bindGroup)
     pass.draw(6, frame.shapes.length) // 6 vertices per quad, one instance per shape
+
+    if (text && frame.texts.length) {
+      pass.setPipeline(text.pipeline)
+      pass.setBindGroup(0, text.bindGroup)
+      pass.draw(6, frame.texts.length)
+    }
+
     pass.end()
 
     renderer.afterDraw?.(encoder) // preview pass
@@ -190,12 +259,14 @@ export function unpadRows(
   return out
 }
 
-export function packShapes(frame: FrameState, pixelToClip: m3.Mat3): Float32Array {
-  const out = new Float32Array(frame.shapes.length * FLOATS_PER_SHAPE)
-  frame.shapes.forEach((s, i) => {
+export function packStates(states: readonly ShapeState[], pixelToClip: m3.Mat3): Float32Array {
+  const out = new Float32Array(states.length * FLOATS_PER_SHAPE)
+  states.forEach((s, i) => {
     const base = i * FLOATS_PER_SHAPE
     out.set(m3.toWgslMat3(m3.multiply(pixelToClip, s.transform)), base)
     out.set([s.color[0], s.color[1], s.color[2], s.opacity], base + 12)
   })
   return out
 }
+
+export const packShapes = (frame: FrameState, P: m3.Mat3) => packStates(frame.shapes, P)

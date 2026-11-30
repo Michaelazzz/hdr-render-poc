@@ -1,5 +1,6 @@
 import type { Scene } from '@/engine/types'
 import { easeInOutCubic, type ShapeAnim } from './animate'
+import type { TextImage } from '@/engine/text/rasteriseText'
 
 const TAU = Math.PI * 2
 
@@ -86,3 +87,30 @@ const shapeC: ShapeAnim = {
 }
 
 export const demoShapes: ShapeAnim[] = [shapeA, shapeB, shapeC]
+
+export const DEMO_TITLE = 'HDR · Rec.2020'
+
+/**
+ * The title animation. The quad size comes from the rasterised text image, which is
+ * created in the browser (useRenderer), so this module stays importable in unit tests.
+ */
+export function createDemoTexts(image: TextImage): ShapeAnim[] {
+  const title: ShapeAnim = {
+    color: [2, 2, 2], // white at ≈ 406 nits: visibly brighter than SDR white (1.0 = 203 nits)
+    size: [image.width, image.height],
+    position: [{ t: 0, value: [640, 640] }], // bottom centre
+    rotation: [{ t: 0, value: 0 }],
+    scale: [
+      { t: 0, value: [0.8, 0.8] },
+      { t: 1.5, value: [1, 1], ease: easeInOutCubic },
+    ],
+    skew: [{ t: 0, value: [0, 0] }],
+    opacity: [
+      { t: 0, value: 0 },
+      { t: 1.5, value: 1, ease: easeInOutCubic }, // fade in
+      { t: 8.5, value: 1 },
+      { t: 10, value: 0, ease: easeInOutCubic }, // fade out
+    ],
+  }
+  return [title]
+}

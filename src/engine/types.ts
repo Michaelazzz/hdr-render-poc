@@ -22,5 +22,6 @@ export interface FrameSink {
 
 export interface FrameState {
   background: LinearRec2020
-  shapes: ShapeState[] // in draw order: later shapes are drawn on top
+  shapes: ShapeState[]
+  texts: ShapeState[] // textured quads, drawn after the shapes
 }

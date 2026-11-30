@@ -2,7 +2,8 @@ import { ref, shallowRef, type Ref } from 'vue'
 import { initGpu } from '@/engine/gpu/device'
 import { createRenderer, type Renderer } from '@/engine/gpu/renderer'
 import { renderAll, collectingSink } from '@/engine/gpu/renderAll'
-import { demoScene, demoShapes } from '@/engine/scene/demoScene'
+import { demoScene, demoShapes, createDemoTexts, DEMO_TITLE } from '@/engine/scene/demoScene'
+import { rasteriseText } from '@/engine/text/rasteriseText'
 import { frameCount, sceneAt } from '@/engine/scene/animate'
 import { createPreview, type Preview } from '@/engine/gpu/preview'
 import { verifyPreview } from '@/debug/verifyPreview'
@@ -14,6 +15,10 @@ import type { FrameSink } from '@/engine/types'
 import { muxWebm } from '@/engine/encode/mux'
 
 export function useRenderer(canvas: Ref<HTMLCanvasElement | null>) {
+  // Rasterise the title once (needs OffscreenCanvas, so it happens here in the browser)
+  const textImage = rasteriseText(DEMO_TITLE)
+  const demoTexts = createDemoTexts(textImage)
+
   const status = ref<'idle' | 'rendering' | 'done' | 'cancelled' | 'error'>('idle')
   const framesDone = ref(0)
   const totalFrames = frameCount(demoScene)
@@ -33,7 +38,9 @@ export function useRenderer(canvas: Ref<HTMLCanvasElement | null>) {
   async function getRenderer() {
     if (!renderer) {
       device = await initGpu()
-      renderer = createRenderer(device, demoScene.width, demoScene.height)
+      renderer = createRenderer(device, demoScene.width, demoScene.height, {
+        textImage,
+      })
       yuv = createYuvConverter(device, renderer.target)
       if (canvas.value) {
         preview = createPreview(device, canvas.value, renderer.target)
@@ -78,6 +85,7 @@ export function useRenderer(canvas: Ref<HTMLCanvasElement | null>) {
       const result = await renderAll(r, demoScene, demoShapes, teeSink(...sinks), {
         signal: abort.signal,
         onProgress: (done) => (framesDone.value = done),
+        texts: demoTexts,
       })
 
       if (collect) frames.value = collect.frames
@@ -120,7 +128,7 @@ export function useRenderer(canvas: Ref<HTMLCanvasElement | null>) {
 
     for (const i of [0, 150]) {
       // frame 0: no overlaps; frame 150: three-way overlap
-      const check = await verifyPreview(device, r, preview, sceneAt(demoScene, demoShapes, i))
+      const check = await verifyPreview(device, r, preview, sceneAt(demoScene, demoShapes, i, demoTexts))
       console.log(
         `frame ${i}: max diff ${check.maxDiff}, mismatches ${check.mismatches}`,
         check.worst,
@@ -133,7 +141,7 @@ export function useRenderer(canvas: Ref<HTMLCanvasElement | null>) {
     const r = await getRenderer()
     if (!yuv) return
     for (const i of [0, 150]) {
-      const res = await verifyYuv(r, yuv, sceneAt(demoScene, demoShapes, i))
+      const res = await verifyYuv(r, yuv, sceneAt(demoScene, demoShapes, i, demoTexts))
       console.log(
         `frame ${i}: values ${res.length}, max diff ${res.maxDiff}, mismatches ${res.mismatches}, worst index ${res.worstIndex}`,
       )

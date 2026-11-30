@@ -109,4 +109,17 @@ describe('sceneAt', () => {
   it('is deterministic', () => {
     expect(sceneAt(scene, [shape], 123)).toEqual(sceneAt(scene, [shape], 123))
   })
+
+  it('sizes the quad from `size` when given (texts)', () => {
+    const s: ShapeAnim = { ...shape, size: [200, 50] }
+    const f = sceneAt(scene, [], 0, [s])
+    expect(f.shapes).toHaveLength(0)
+    expect(f.texts).toHaveLength(1)
+    // centre (100, 200) + half the size (100, 25)
+    expectPointClose(m3.transformPoint(f.texts[0]!.transform, 0.5, 0.5), [200, 225])
+  })
+
+  it('returns no texts by default', () => {
+    expect(sceneAt(scene, [shape], 0).texts).toEqual([])
+  })
 })

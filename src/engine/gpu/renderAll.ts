@@ -5,6 +5,8 @@ import type { Renderer } from './renderer'
 export interface RenderOptions {
   signal?: AbortSignal
   onProgress?: (done: number, total: number) => void
+  /** Textured quads (e.g. text) drawn on top of the shapes. */
+  texts?: readonly ShapeAnim[]
 }
 
 export interface RenderResult {
@@ -15,16 +17,16 @@ export interface RenderResult {
 export async function renderAll(
   renderer: Renderer,
   scene: Scene,
-  shapes: ShapeAnim[],
+  shapes: readonly ShapeAnim[],
   sink: FrameSink,
-  { signal, onProgress }: RenderOptions = {},
+  { signal, onProgress, texts = [] }: RenderOptions = {},
 ): Promise<RenderResult> {
   const total = frameCount(scene)
   const start = performance.now()
 
   for (let i = 0; i < total; i++) {
     signal?.throwIfAborted() // stop cleanly if cancelled
-    const pixels = await renderer.renderFrame(sceneAt(scene, shapes, i))
+    const pixels = await renderer.renderFrame(sceneAt(scene, shapes, i, texts))
     await sink.onFrame(i, pixels)
     onProgress?.(i + 1, total)
   }

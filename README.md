@@ -15,6 +15,7 @@ shown during rendering.
 - Composites in **linear light** (linear Rec.2020, 1.0 = 203 nits) with premultiplied alpha. Nothing is clamped, so values above SDR white are kept.
 - Returns every frame as a **`Float16Array`** (RGBA, linear Rec.2020).
 - Shows each frame **while rendering** as an SDR estimate (tone mapping and gamut mapping in a GPU pass).
+- Draws an **HDR text title** as a textured quad, using the same transforms, keyframes and blending as the shapes.
 - Optionally exports a **true HDR10 video** (stretch goal): PQ, BT.2020, 10-bit 4:2:0, VP9 Profile 2, WebM.
 
 **Key results**
@@ -31,7 +32,7 @@ shown during rendering.
 - What I'd do next: [Optimisation plan](#optimisation-plan) and [HDR preview](#hdr-preview-designed-not-built).
 - Core code: `src/engine/` (framework-agnostic). Vue (`App.vue`, `useRenderer.ts`) is only the UI shell.
 
-**Time spent:** about _N_ evenings. <!-- fill in -->
+**Time spent:** about 12 hours over 3 days.
 
 ---
 
@@ -112,18 +113,19 @@ preview, a PQ video or an HLG video without re-rendering.
 
 Colours are linear Rec.2020; brightness is `Y = 0.2627R + 0.6780G + 0.0593B`, × 203 nits.
 
-|            | Colour                                            | ≈ Nits | Motion                                                         |
-| ---------- | ------------------------------------------------- | ------ | -------------------------------------------------------------- |
-| Background | `[0.10, 0.25, 0.80]` deep blue                    | 45     | static                                                         |
-| A          | `[0, 3, 0]` pure Rec.2020 green (outside P3/sRGB) | 410    | moves left to right, spins twice, linear                       |
-| B          | `[4, 0.6, 0]` red-orange                          | 300    | centred, scale pulse (incl. non-uniform), skew, eased          |
-| C          | `[5, 1, 5]` magenta                               | 465    | loops round the frame, counter-rotates, squashes, mixed easing |
+|            | Colour                                            | ≈ Nits | Motion                                                                               |
+| ---------- | ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------ |
+| Background | `[0.10, 0.25, 0.80]` deep blue                    | 45     | static                                                                               |
+| A          | `[0, 3, 0]` pure Rec.2020 green (outside P3/sRGB) | 410    | moves left to right, spins twice, linear                                             |
+| B          | `[4, 0.6, 0]` red-orange                          | 300    | centred, scale pulse (incl. non-uniform), skew, eased                                |
+| C          | `[5, 1, 5]` magenta                               | 465    | loops round the frame, counter-rotates, squashes, mixed easing                       |
+| Title text | `[2, 2, 2]` white                                 | 406    | "HDR · Rec.2020" at bottom centre; grows slightly and fades in, fades out at the end |
 
 All shapes animate opacity and are brighter than SDR reference white. All three overlap near the centre around t ≈ 5 s while semi-transparent, to show linear-light blending.
 
 ### Testing
 
-Vitest covers the matrix maths (each constructor, multiplication order, clip-space mapping, WGSL padding), easing, interpolation, `sample` edge cases (clamping, single keyframe, instant jumps, empty track), `sceneAt`, and the GPU data helpers that don't need a GPU (`packShapes`, `alignedBytesPerRow`, `unpadRows`). One test checks every one of the 300 demo frames stays on screen with valid opacity.
+Vitest covers the matrix maths (each constructor, multiplication order, clip-space mapping, WGSL padding), easing, interpolation, `sample` edge cases (clamping, single keyframe, instant jumps, empty track), `sceneAt` (including sized quads for text), and the GPU data helpers that don't need a GPU (`packShapes`, `alignedBytesPerRow`, `unpadRows`). One test checks every one of the 300 demo frames stays on screen with valid opacity.
 
 Matrices are `Float32Array` to match the GPU's f32 precision, so tests compare with a tolerance of 1e-6. (For example, `2/1280` isn't exactly representable in f32.)
 
@@ -133,7 +135,7 @@ A Canvas2D view (`src/components/DebugPreview.vue`) plays the scene from the sam
 `sceneAt` output, with play/pause and frame scrubbing. Canvas2D's `setTransform` takes
 the same six matrix values, so it checks motion and matrices without any GPU code.
 Colours are a crude SDR estimate and Canvas2D blends in gamma space, so it is for
-motion only, not colour accuracy.
+motion only, not colour accuracy. It draws the shapes only, not the text.
 
 ![Debug preview](docs/debug-preview.gif)
 
@@ -176,6 +178,27 @@ All 300 frames: correct length, no NaN/Infinity values.
 
 ---
 
+## Text (`engine/text/rasteriseText.ts`, `shaders/text.wgsl`)
+
+Text is drawn as a **textured quad that behaves like a shape**:
+
+- **Rasterised once** with Canvas2D on an `OffscreenCanvas`, white on transparent, sized to the text's measured ink bounds plus padding. Only the alpha channel is used: it is the glyph coverage (0 outside the letters, 1 inside, anti-aliased in between).
+- **Uploaded** with `copyExternalImageToTexture` to an `rgba8unorm` texture, sampled with linear filtering so it stays smooth when scaled or rotated.
+- **Animated like a shape:** the same `ShapeAnim` tracks and `T · R · K · S` transform; the only difference is an optional `size` (the text image's size instead of 100×100). `sceneAt` returns texts separately and they are drawn after the shapes, so they sit on top.
+- **Shaded in HDR:** the fragment shader outputs premultiplied `colour × opacity × coverage`, with the same blend state as the shapes, so the text is composited in linear light and can be any Rec.2020 colour at any brightness. The demo title is white at 2.0 (≈ 406 nits), deliberately above SDR white to show HDR range.
+- **Drawn in the same render pass**, after the shapes, with a second pipeline. The SDR preview, the YUV conversion and the encoder read the finished render target, so they needed **no changes** to include text.
+- The text is rasterised in the browser (`useRenderer`), not when `demoScene.ts` is imported, so the scene module stays usable in unit tests, where `OffscreenCanvas` isn't available.
+
+**Limitations and next steps**
+
+- **No mipmaps:** text scaled well below its rasterised size will shimmer. Generate mipmaps, or rasterise at the size it's displayed.
+- **Canvas2D rasterisation** suits static titles. For text that animates in scale or must stay sharp at any size, SDF/MSDF fonts are the standard approach.
+- **Anti-aliasing in linear light:** coverage is blended in linear light, which renders thin strokes slightly differently (often lighter) than gamma-space blending.
+- **HDR text brightness:** in practice text is usually kept near reference white (~203 nits) for readability and comfort, rather than at highlight brightness.
+- One text image per renderer; several different texts would need one texture each, or a glyph atlas.
+
+---
+
 ## SDR preview (`engine/gpu/preview.ts`, `shaders/preview.wgsl`)
 
 Each frame is shown on a WebGPU canvas while rendering, as an SDR estimate. A second render
@@ -189,7 +212,7 @@ Per pixel:
 3. **Gamut map:** desaturate towards the pixel's own luminance just enough to bring all channels into [0, 1], keeping brightness and hue rather than clipping each channel.
 4. **Encode:** sRGB transfer function (the canvas format is `rgba8unorm`, which doesn't encode automatically).
 
-The same maths exists in TypeScript (`engine/color/`), covered by unit tests (white point,
+The same maths exists in TypeScript (`engine/colour/`), covered by unit tests (white point,
 luminance preservation, out-of-gamut handling, tone curve end points, sRGB reference values,
 and all scene colours mapping into [0, 1]). A verification step
 (`src/debug/verifyPreview.ts`, the "Verify preview" button) renders the preview into an
@@ -351,6 +374,8 @@ duration=10.000000
 No HDR mastering metadata (mastering display colour volume, MaxCLL/MaxFALL) is present:
 WebCodecs has no way to supply it (see known issues). Players fall back to defaults.
 
+**Playback:** the file plays back correctly (tone-mapped to SDR on the test display), with the expected motion, colours and text.
+
 ### Performance and memory
 
 | Mode                           | Time   | fps  | Peak memory |
@@ -400,6 +425,9 @@ WebCodecs has no way to supply it (see known issues). Players fall back to defau
 | **Encoder as a `FrameSink`**                                               | No change to the render loop; streaming into the encoder keeps memory flat (~55 MB vs ~2.2 GB).                                                                                                                                                |
 | **Backpressure on `encodeQueueSize`**                                      | The software encoder is slower than the renderer; waiting keeps queued frames (and memory) bounded.                                                                                                                                            |
 | **Mediabunny, muxing after encoding**                                      | Maintained successor of mp4-muxer/webm-muxer; accepts WebCodecs chunks directly. The encoded video is ~1.6 MB, so building the file in memory at the end is simplest.                                                                          |
+| **Text as a textured quad sharing the shape model**                        | Reuses the transform, keyframe, packing and blending code; one extra pipeline and shader. Shows the pipeline extends: preview, YUV conversion and encoding needed no changes.                                                                  |
+| **Canvas2D text rasterisation**                                            | Uses the browser's font engine with no font files or dependencies; sufficient for a static title. SDF/MSDF is the next step for scalable text.                                                                                                 |
+| **Rasterise in the browser, not at import time**                           | Keeps scene modules free of browser-only APIs, so they can be imported in unit tests.                                                                                                                                                          |
 
 ---
 
@@ -410,15 +438,16 @@ src/
 ├── engine/                # framework-agnostic core (never imports Vue)
 │   ├── types.ts           # Scene, ShapeState, FrameState, FrameSink
 │   ├── math/              # mat3 affine transforms
-│   ├── color/             # colour spaces, tone/gamut mapping, transfer functions, sdrPreview
-│   ├── scene/             # tracks, easing, sceneAt, demo scene
+│   ├── colour/            # colour spaces, tone/gamut mapping, transfer functions, sdrPreview
+│   ├── scene/             # tracks, easing, sceneAt, demo scene and title
+│   ├── text/              # rasteriseText: Canvas2D → glyph coverage image
 │   ├── gpu/
 │   │   ├── device.ts      # adapter/device init, error + device-loss logging
-│   │   ├── renderer.ts    # float target, shape pipeline, readback
+│   │   ├── renderer.ts    # float target, shape + text pipelines, readback
 │   │   ├── renderAll.ts   # frame loop, FrameSink, collectingSink
 │   │   ├── preview.ts     # SDR preview pass onto the canvas
 │   │   ├── yuvConverter.ts # linear float → I420P10 compute pass + readback
-│   │   └── shaders/       # WGSL: shapes.wgsl, preview.wgsl, toYuv.wgsl
+│   │   └── shaders/       # WGSL: shapes.wgsl, text.wgsl, preview.wgsl, toYuv.wgsl
 │   └── encode/
 │       ├── yuv.ts         # TypeScript reference: Y′CbCr, quantisation, toI420P10
 │       ├── encodingSink.ts # VideoFrame + VideoEncoder as a FrameSink
@@ -449,7 +478,7 @@ docs/                      # README images
 - [x] Unit tests for colour maths (colour spaces, tone and gamut mapping, sRGB, PQ, Y′CbCr)
 - [x] (Stretch) HDR encoding with WebCodecs: VP9 Profile 2, 10-bit, BT.2020/PQ, WebM, checked with `ffprobe`
 - [ ] (Stretch) True HDR preview: designed, not built (no HDR display to test on). See [HDR preview](#hdr-preview-designed-not-built).
-- [ ] (Stretch) Text rendering
+- [x] (Stretch) Text rendering: HDR title as a textured quad, animated and blended like the shapes
 
 ---
 
