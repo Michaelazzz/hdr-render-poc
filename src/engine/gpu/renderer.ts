@@ -77,6 +77,8 @@ export async function renderBackgroundOnly(
 export interface Renderer {
   renderFrame(frame: FrameState): Promise<Float16Array>
   target: GPUTexture
+  // Optional extra GPU work after the shapes are drawn
+  afterDraw?: (encoder: GPUCommandEncoder) => void
 }
 
 export function createRenderer(
@@ -123,6 +125,8 @@ export function createRenderer(
     entries: [{ binding: 0, resource: { buffer: shapeBuffer } }],
   })
 
+  const renderer: Renderer = { target, renderFrame }
+
   async function renderFrame(frame: FrameState): Promise<Float16Array> {
     if (frame.shapes.length > maxShapes) throw new Error('Too many shapes for shape buffer')
     device.queue.writeBuffer(shapeBuffer, 0, packShapes(frame, P))
@@ -144,6 +148,8 @@ export function createRenderer(
     pass.draw(6, frame.shapes.length) // 6 vertices per quad, one instance per shape
     pass.end()
 
+    renderer.afterDraw?.(encoder) // preview pass
+
     encoder.copyTextureToBuffer(
       { texture: target },
       { buffer: readback, bytesPerRow, rowsPerImage: height },
@@ -159,7 +165,7 @@ export function createRenderer(
     }
   }
 
-  return { renderFrame, target }
+  return renderer
 }
 
 /**

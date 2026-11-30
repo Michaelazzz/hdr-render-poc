@@ -1,11 +1,13 @@
-import { ref, shallowRef } from 'vue'
+import { ref, shallowRef, type Ref } from 'vue'
 import { initGpu } from '@/engine/gpu/device'
 import { createRenderer, type Renderer } from '@/engine/gpu/renderer'
 import { renderAll, collectingSink } from '@/engine/gpu/renderAll'
 import { demoScene, demoShapes } from '@/engine/scene/demoScene'
-import { frameCount } from '@/engine/scene/animate'
+import { frameCount, sceneAt } from '@/engine/scene/animate'
+import { createPreview, type Preview } from '@/engine/gpu/preview'
+import { verifyPreview } from '@/debug/verifyPreview'
 
-export function useRenderer() {
+export function useRenderer(canvas: Ref<HTMLCanvasElement | null>) {
   const status = ref<'idle' | 'rendering' | 'done' | 'cancelled' | 'error'>('idle')
   const framesDone = ref(0)
   const totalFrames = frameCount(demoScene)
@@ -15,11 +17,17 @@ export function useRenderer() {
   const frames = shallowRef<Float16Array[]>([])
   let renderer: Renderer | null = null
   let abort: AbortController | null = null
+  let device: GPUDevice | null = null
+  let preview: Preview | null = null
 
   async function getRenderer() {
     if (!renderer) {
-      const device = await initGpu()
+      device = await initGpu()
       renderer = createRenderer(device, demoScene.width, demoScene.height)
+      if (canvas.value) {
+        preview = createPreview(device, canvas.value, renderer.target)
+        renderer.afterDraw = (encoder) => preview!.encode(encoder)
+      }
     }
     return renderer
   }
@@ -72,5 +80,23 @@ export function useRenderer() {
     abort?.abort()
   }
 
-  return { status, framesDone, totalFrames, lastRunMs, frames, start, cancel }
+  async function verify() {
+    if (status.value === 'rendering') return
+    const r = await getRenderer()
+    if (!device || !preview) {
+      console.warn('No preview to verify')
+      return
+    }
+
+    for (const i of [0, 150]) {
+      // frame 0: no overlaps; frame 150: three-way overlap
+      const check = await verifyPreview(device, r, preview, sceneAt(demoScene, demoShapes, i))
+      console.log(
+        `frame ${i}: max diff ${check.maxDiff}, mismatches ${check.mismatches}`,
+        check.worst,
+      )
+    }
+  }
+
+  return { status, framesDone, totalFrames, lastRunMs, frames, start, cancel, verify }
 }
