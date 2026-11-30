@@ -7,6 +7,32 @@ shown during rendering.
 
 > **Status:** ✅ All core requirements done (scene, animation, WebGPU float rendering of all 300 frames, live SDR preview), plus a true HDR10 video export: VP9 Profile 2, 10-bit, BT.2020/PQ, in WebM. See [Progress](#progress).
 
+## Summary
+
+**What it does**
+
+- Renders 300 frames (1280×720, 30 fps, 10 s) with **WebGPU** into `rgba16float` textures: an HDR background and three 100×100 shapes in Rec.2020 colours, animated with translate, rotate, scale, skew and opacity from keyframe tracks.
+- Composites in **linear light** (linear Rec.2020, 1.0 = 203 nits) with premultiplied alpha. Nothing is clamped, so values above SDR white are kept.
+- Returns every frame as a **`Float16Array`** (RGBA, linear Rec.2020).
+- Shows each frame **while rendering** as an SDR estimate (tone mapping and gamut mapping in a GPU pass).
+- Optionally exports a **true HDR10 video** (stretch goal): PQ, BT.2020, 10-bit 4:2:0, VP9 Profile 2, WebM.
+
+**Key results**
+
+- **Verified, not just rendered:** read-back pixels match the blending maths by hand; the GPU preview and the GPU YUV conversion both match tested TypeScript reference code **exactly** (maximum difference 0), and deliberately breaking the preview shader makes its check fail.
+- **Valid HDR10 file:** `ffprobe` reports VP9 Profile 2, `yuv420p10le`, BT.2020 primaries and matrix, **PQ transfer (`smpte2084`)**, limited range, 300 frames, 10.000 s.
+- **Streaming matters:** keeping all float frames uses ~2.2 GB; streaming them straight into the encoder uses **~55 MB**, with the same render loop.
+- **Speed:** 44 fps rendering only; 25.5 fps with software VP9 encoding (the encoder is the bottleneck on the test machine).
+
+**Where to look**
+
+- Decisions and the reasons for them: [Decisions and reasons](#decisions-and-reasons).
+- Browser and platform problems found along the way: [Known browser issues](#known-browser-issues).
+- What I'd do next: [Optimisation plan](#optimisation-plan) and [HDR preview](#hdr-preview-designed-not-built).
+- Core code: `src/engine/` (framework-agnostic). Vue (`App.vue`, `useRenderer.ts`) is only the UI shell.
+
+**Time spent:** about _N_ evenings. <!-- fill in -->
+
 ---
 
 ## Running it
@@ -182,6 +208,47 @@ the highlights.
 
 ---
 
+## HDR preview (designed, not built)
+
+The assignment's "output frames are shown accurately (as HDR)" nice-to-have is **designed but
+not implemented**: the test machine has an 8-bit SDR display, and webgpureport.org reports no
+HDR canvas and no `rgba16float` canvas support, so any HDR preview code couldn't be seen or
+tested. This is the plan.
+
+**1. Detect support, keep the SDR preview as the fallback.**
+Use `matchMedia('(dynamic-range: high)')` to check the display, and check the canvas accepts
+the HDR configuration below. If either fails, use the existing SDR preview unchanged.
+
+**2. Configure the canvas for extended range.**
+
+```ts
+context.configure({
+  device,
+  format: 'rgba16float', // float output, values above 1.0 allowed
+  colorSpace: 'display-p3', // widest predefined canvas colour space
+  toneMapping: { mode: 'extended' }, // let values above 1.0 use the display's HDR headroom
+  alphaMode: 'opaque',
+})
+```
+
+With extended tone mapping, 1.0 in the canvas is shown at the display's SDR white and larger
+values are brighter, up to what the display can show. The scene's units are already relative
+to reference white (1.0 = 203 nits), so they map onto this directly, with no exposure scaling
+needed.
+
+**3. A second preview shader.** Instead of tone mapping to [0, 1]:
+
+- convert linear Rec.2020 → linear Display P3 (3×3 matrix);
+- apply the sRGB/Display-P3 transfer curve **sign-preserving** (extended-range values can be above 1, and colours outside P3 become negative rather than clipped);
+- apply a gentle roll-off near an assumed peak (e.g. 4.0 ≈ 800 nits). There's no standard API to read a display's exact HDR headroom, so without one, highlights brighter than the display can show are simply clipped by the compositor.
+
+**4. Other routes.**
+
+- Chrome has experimental `rec2100-pq` / `rec2100-hlg` canvas colour spaces (behind flags), which would take PQ signal directly. Not standard yet.
+- The simplest accurate HDR view needs no new code: play the exported WebM in a `<video>` element, which an HDR display and browser show as HDR natively. That only works after encoding, not live during rendering.
+
+---
+
 ## HDR video encoding (`engine/encode/`)
 
 ### Pipeline
@@ -228,6 +295,12 @@ for frames 0 and 150 (all 1,382,400 values, maximum difference 0).
 
 Note: ST 2084's encoding curve gives ≈ 7.3 × 10⁻⁷ at 0 nits, not exactly 0. It still quantises
 to 10-bit black (64), and the decoding curve maps it back to 0.
+
+**Known limitation (chroma siting):** the codec string uses chroma code `01` (chroma sited with
+the top-left luma sample), but the shader averages each 2×2 block, which corresponds to a
+centred sample. The difference is half a pixel of colour position, invisible with these flat
+shapes, but strictly the signalling and the maths don't agree. Fix: either change the code to
+`00`, or take the top-left sample (or a matching filter) instead of the plain average.
 
 ### Encoding (`encode/encodingSink.ts`)
 
@@ -375,7 +448,7 @@ docs/                      # README images
 - [x] SDR preview during rendering (verified pixel-for-pixel against the TypeScript maths)
 - [x] Unit tests for colour maths (colour spaces, tone and gamut mapping, sRGB, PQ, Y′CbCr)
 - [x] (Stretch) HDR encoding with WebCodecs: VP9 Profile 2, 10-bit, BT.2020/PQ, WebM, checked with `ffprobe`
-- [ ] (Stretch) True HDR preview
+- [ ] (Stretch) True HDR preview: designed, not built (no HDR display to test on). See [HDR preview](#hdr-preview-designed-not-built).
 - [ ] (Stretch) Text rendering
 
 ---
